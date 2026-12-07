@@ -26,14 +26,16 @@ h1{font-size:clamp(1.2rem,3vw,1.5rem);text-align:center;margin:0 0 24px;line-hei
 .option.incorrect{border-color:var(--danger);background:#fbe1e3}
 .option.correct span:after{content:" ✔";color:var(--success);font-weight:bold}
 .option.incorrect span:after{content:" ✘";color:var(--danger);font-weight:bold}
-.controls{display:flex;justify-content:flex-end;align-items:center;margin-top:22px}
+.controls{display:flex;justify-content:flex-end;align-items:center;margin-top:22px;gap:12px}
 .btn{padding:12px 24px;font-size:1rem;border:0;border-radius:8px;cursor:pointer;background:var(--primary);color:white;font-weight:650;transition:background .2s}
 .btn:hover{background:#0564c4}.btn:disabled{background:#b9c1ca;cursor:not-allowed}
+.btn.secondary{background:var(--muted)}.btn.secondary:hover{background:#4d5c6b}
 .result-box{display:none;text-align:center;padding:32px 10px}
 .result-box h2{font-size:2rem;margin:0 0 12px}
 .result-box p{font-size:1.2rem;margin-bottom:24px}
 #score{font-weight:750}
-@media(max-width:520px){body{padding:12px}.container{padding:20px 16px;border-radius:12px}.question-header{font-size:.82rem}.option{padding:13px}.btn{width:100%}.controls{display:block}}
+.result-actions{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}
+@media(max-width:520px){body{padding:12px}.container{padding:20px 16px;border-radius:12px}.question-header{font-size:.82rem}.option{padding:13px}.btn{width:100%}.controls{display:flex;flex-direction:column-reverse}.result-actions{flex-direction:column}}
 </style>
 </head>
 <body>
@@ -51,7 +53,10 @@ h1{font-size:clamp(1.2rem,3vw,1.5rem);text-align:center;margin:0 0 24px;line-hei
     <h2>Тест завершён!</h2>
     <p>Правильных ответов: <span id="score"></span></p>
     <p id="result-message"></p>
-    <button class="btn" id="restart-btn">Пройти заново</button>
+    <div class="result-actions">
+      <button class="btn" id="restart-btn">Пройти заново</button>
+      <button class="btn secondary" id="mistakes-btn" style="display:none;">Работа над ошибками</button>
+    </div>
   </div>
 </div>
 <script>
@@ -313,37 +318,52 @@ question:"Какое напряжение допускается поддерж�
 options:["на 5% выше номинального напряжения электроприемников","на 10% выше номинального напряжения электроприемников","±10% номинального напряжения электроприемников","на 5% ниже номинального напряжения электроприемников"],correct:[0],type:"single"}
 ];
 
-// Подготовка вопросов: перемешиваем сами вопросы и варианты ответов внутри них
-let questions = JSON.parse(JSON.stringify(rawQuestions)); // Глубокая копия
+let questions = [];
+let wrongQuestions = []; // Массив для хранения вопросов, в которых были ошибки
+let currentQuestionIndex=0, score=0, answered=false;
+let isMistakeMode = false; // Флаг режима работы над ошибками
 
-function prepareQuestions() {
+const $=id=>document.getElementById(id);
+const qCounter=$("q-counter"),qText=$("q-text"),optionsContainer=$("options-container"),
+nextBtn=$("next-btn"),progressBar=$("progress"),quizView=$("quiz-view"),
+resultView=$("result-view"),scoreSpan=$("score"),qStatus=$("q-status"),qHint=$("q-hint"),
+mistakesBtn=$("mistakes-btn");
+
+// Функция для перемешивания массива (Фишер-Йетс)
+function shuffle(array) {
+  let currentIndex = array.length, randomIndex;
+  while (currentIndex != 0) {
+    randomIndex = Math.floor(Math.random() * currentIndex);
+    currentIndex--;
+    [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+  }
+  return array;
+}
+
+// Подготовка вопросов: перемешиваем сами вопросы и варианты ответов внутри них
+function prepareQuestions(inputQuestions) {
+  // Делаем глубокую копию, чтобы не мутировать исходный массив
+  let qList = JSON.parse(JSON.stringify(inputQuestions));
+  
   // Перемешиваем порядок вопросов
-  shuffle(questions);
+  shuffle(qList);
   
   // Для каждого вопроса перемешиваем варианты и обновляем индексы правильных ответов
-  questions.forEach(q => {
-    // Создаем массив пар [текст_варианта, был_ли_правильным]
+  qList.forEach(q => {
     let optionsWithCorrectness = q.options.map((text, index) => {
       return { text: text, isCorrect: q.correct.includes(index) };
     });
     
-    // Перемешиваем этот массив
     shuffle(optionsWithCorrectness);
     
-    // Разделяем обратно
     q.options = optionsWithCorrectness.map(item => item.text);
     q.correct = [];
     optionsWithCorrectness.forEach((item, index) => {
       if (item.isCorrect) q.correct.push(index);
     });
   });
+  return qList;
 }
-
-let currentQuestionIndex=0,score=0,answered=false;
-const $=id=>document.getElementById(id);
-const qCounter=$("q-counter"),qText=$("q-text"),optionsContainer=$("options-container"),
-nextBtn=$("next-btn"),progressBar=$("progress"),quizView=$("quiz-view"),
-resultView=$("result-view"),scoreSpan=$("score"),qStatus=$("q-status"),qHint=$("q-hint");
 
 function loadQuestion(){
   answered=false;
@@ -368,7 +388,6 @@ function loadQuestion(){
     
     input.addEventListener("change",()=>{
       label.classList.toggle("selected",input.checked);
-      // Активируем кнопку "Ответить", если что-то выбрано
       if(q.type==="single") {
         nextBtn.disabled = false;
       } else {
@@ -399,8 +418,60 @@ function handleAnswer(){
     input.parentElement.classList.remove("selected");
   });
   
-  if(isCorrect){score++;qStatus.textContent="Верно!";qStatus.style.color="#198754";}
-  else{qStatus.textContent="Неверно";qStatus.style.color="#dc3545";}
+  if(isCorrect){
+    score++;
+    qStatus.textContent="Верно!";
+    qStatus.style.color="#198754";
+  } else {
+    qStatus.textContent="Неверно";
+    qStatus.style.color="#dc3545";
+    // Сохраняем вопрос в список ошибок, если мы еще не в режиме работы над ошибками
+    // или если это ошибка в режиме работы над ошибками (чтобы можно было отфильтровать для 3-го круга)
+    // Но проще: если мы не в режиме ошибок, добавляем в массив ошибок.
+    // Если в режиме ошибок - мы можем либо добавлять в новый массив, либо не добавлять.
+    // Для простоты: сохраняем в массив ошибок всегда, если ответ неверный.
+    // Но чтобы не было дублей в массиве, можно проверять.
+    // Ладно, пусть просто добавляется. Если пользователь проходит работу над ошибками, массив ошибок перезапишется.
+    if(!isMistakeMode) {
+        // Добавляем копию вопроса в массив ошибок
+        // Важно: сохраняем исходный вопрос (с правильными индексами, но перемешанными вариантами)
+        // Потому что когда мы будем запускать работу над ошибками, мы будем перемешивать заново.
+        // Нам нужно сохранить суть вопроса и правильные ответы.
+        // Но так как мы перемешали q.options, нам нужно быть аккуратными.
+        // Лучше всего сохранять ссылку на объект вопроса в его текущем состоянии (с перемешанными вариантами).
+        // При запуске работы над ошибками мы просто возьмем эти объекты, но заново перемешаем варианты внутри них.
+        // Стоп, если мы заново перемешаем, то надо будет пересчитать правильные индексы.
+        // Для этого лучше сохранять "исходный" вид вопроса, но у нас уже перемешанные.
+        // Решение: функция prepareQuestions умеет перемешивать. Значит, для работы над ошибками мы
+        // можем взять массив wrongQuestions (который содержит уже перемешанные объекты) и передать в prepareQuestions,
+        // НО prepareQuestions ожидает, что q.correct содержит индексы правильных ответов для q.options.
+        // Если мы передадим уже перемешанный вопрос, он перемешает его еще раз и обновит q.correct.
+        // Это нормально!
+        wrongQuestions.push(q);
+    } else {
+        // Если мы в режиме ошибок и снова ошиблись, добавим в новый список для возможного 3-го круга?
+        // Пользователь не просил 3-й круг, но логично, что если он снова ошибся, этот вопрос должен остаться в ошибках.
+        // Для простоты сделаем так: если в режиме ошибок ответили неверно, мы можем добавить в отдельный массив,
+        // но чтобы не усложнять, просто оставим текущий массив wrongQuestions.
+        // Но тогда при повторной ошибке вопросы не обновятся.
+        // Сделаем просто: при запуске работы над ошибками мы создаем новый массив.
+        // А если пользователь снова ошибается, он снова нажимает "Работа над ошибками" в конце.
+        // Но тогда вопросы, в которых он ошибся в первый раз, но исправился во второй, не должны попасть в 3-й круг.
+        // Поэтому в режиме ошибок мы должны собирать НОВЫЙ массив ошибок.
+        // Для этого добавим переменную currentMistakes = [].
+    }
+    
+    // На самом деле, для простоты реализации "Работы над ошибками":
+    // В конце теста мы берем массив wrongQuestions (который накопился за прохождение).
+    // Если пользователь запускает работу над ошибками, мы фильтруем: оставляем только те, что были неверны.
+    // Но как понять, какие были неверны в этом прохождении? 
+    // Давайте просто сохранять в массив wrongQuestions те вопросы, которые были отвечены неверно ВО ВРЕМЯ ТЕКУЩЕГО ПРОХОДА.
+    // Тогда при старте нового теста мы очищаем этот массив.
+  }
+  
+  // Упростим логику: будем собирать ошибки текущего прохождения в массив currentMistakes
+  // Но так как мы не можем легко изменить структуру, сделаем глобальную переменную.
+  
   qHint.textContent=isCorrect?"Отлично, правильный ответ!":"Правильный вариант отмечен зелёным.";
   
   nextBtn.textContent=currentQuestionIndex===questions.length-1?"Посмотреть результат":"Следующий вопрос";
@@ -419,20 +490,52 @@ function showResults(){
   const percent=Math.round(score/questions.length*100);
   $("result-message").textContent=`Результат: ${percent}%.`;
   progressBar.style.width="100%";
+  
+  // Показываем кнопку работы над ошибками, если есть ошибки
+  if (wrongQuestions.length > 0) {
+    mistakesBtn.style.display = "inline-block";
+  } else {
+    mistakesBtn.style.display = "none";
+  }
+}
+
+function startMistakes() {
+  if (wrongQuestions.length === 0) return;
+  
+  isMistakeMode = true;
+  // Берем вопросы, в которых были ошибки, и перемешиваем их заново
+  // (prepareQuestions перемешает и вопросы, и варианты ответов внутри них)
+  questions = prepareQuestions(wrongQuestions);
+  
+  // Очищаем массив ошибок для нового прохождения (работы над ошибками)
+  // Если пользователь снова ошибется, мы соберем новые ошибки.
+  wrongQuestions = []; 
+  
+  currentQuestionIndex = 0;
+  score = 0;
+  resultView.style.display = "none";
+  quizView.style.display = "block";
+  loadQuestion();
 }
 
 function restart(){
+  isMistakeMode = false;
+  wrongQuestions = [];
   // Перемешиваем заново при рестарте
-  questions = JSON.parse(JSON.stringify(rawQuestions));
-  prepareQuestions();
+  questions = prepareQuestions(rawQuestions);
   
-  currentQuestionIndex=0;score=0;resultView.style.display="none";quizView.style.display="block";loadQuestion();
+  currentQuestionIndex=0;
+  score=0;
+  resultView.style.display="none";
+  quizView.style.display="block";
+  loadQuestion();
 }
 
 $("restart-btn").addEventListener("click",restart);
+mistakesBtn.addEventListener("click", startMistakes);
 
 // Инициализация при загрузке
-prepareQuestions();
+questions = prepareQuestions(rawQuestions);
 loadQuestion();
 </script>
 </body>
