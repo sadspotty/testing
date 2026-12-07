@@ -45,7 +45,7 @@ h1{font-size:clamp(1.2rem,3vw,1.5rem);text-align:center;margin:0 0 24px;line-hei
     <div class="question-text" id="q-text">Загрузка...</div>
     <div class="hint" id="q-hint">Выберите один вариант ответа.</div>
     <div class="options" id="options-container"></div>
-    <div class="controls"><button class="btn" id="next-btn" disabled>Следующий вопрос</button></div>
+    <div class="controls"><button class="btn" id="next-btn" disabled>Ответить</button></div>
   </div>
   <div class="result-box" id="result-view">
     <h2>Тест завершён!</h2>
@@ -55,7 +55,19 @@ h1{font-size:clamp(1.2rem,3vw,1.5rem);text-align:center;margin:0 0 24px;line-hei
   </div>
 </div>
 <script>
-const questions = [
+// Функция для перемешивания массива (Фишер-Йетс)
+function shuffle(array) {
+  let currentIndex = array.length, randomIndex;
+  while (currentIndex != 0) {
+    randomIndex = Math.floor(Math.random() * currentIndex);
+    currentIndex--;
+    [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+  }
+  return array;
+}
+
+// Исходная база вопросов
+const rawQuestions = [
 {
 question:"Какие объекты должны эксплуатироваться в соответствии с требованиями настоящих Правил? (Укажите все правильные ответы) (ПТЭ от 04.10.2022 № 1070, п.1.)",
 options:["объекты по производству электрической энергии","объекты электросетевого хозяйства","объекты с массовым пребыванием людей","потенциально опасные объекты"],correct:[0,1],type:"multiple"},
@@ -301,6 +313,32 @@ question:"Какое напряжение допускается поддерж�
 options:["на 5% выше номинального напряжения электроприемников","на 10% выше номинального напряжения электроприемников","±10% номинального напряжения электроприемников","на 5% ниже номинального напряжения электроприемников"],correct:[0],type:"single"}
 ];
 
+// Подготовка вопросов: перемешиваем сами вопросы и варианты ответов внутри них
+let questions = JSON.parse(JSON.stringify(rawQuestions)); // Глубокая копия
+
+function prepareQuestions() {
+  // Перемешиваем порядок вопросов
+  shuffle(questions);
+  
+  // Для каждого вопроса перемешиваем варианты и обновляем индексы правильных ответов
+  questions.forEach(q => {
+    // Создаем массив пар [текст_варианта, был_ли_правильным]
+    let optionsWithCorrectness = q.options.map((text, index) => {
+      return { text: text, isCorrect: q.correct.includes(index) };
+    });
+    
+    // Перемешиваем этот массив
+    shuffle(optionsWithCorrectness);
+    
+    // Разделяем обратно
+    q.options = optionsWithCorrectness.map(item => item.text);
+    q.correct = [];
+    optionsWithCorrectness.forEach((item, index) => {
+      if (item.isCorrect) q.correct.push(index);
+    });
+  });
+}
+
 let currentQuestionIndex=0,score=0,answered=false;
 const $=id=>document.getElementById(id);
 const qCounter=$("q-counter"),qText=$("q-text"),optionsContainer=$("options-container"),
@@ -308,50 +346,73 @@ nextBtn=$("next-btn"),progressBar=$("progress"),quizView=$("quiz-view"),
 resultView=$("result-view"),scoreSpan=$("score"),qStatus=$("q-status"),qHint=$("q-hint");
 
 function loadQuestion(){
-  answered=false;nextBtn.disabled=true;qStatus.textContent="Выберите ответ";qStatus.style.color="#667085";
+  answered=false;
+  nextBtn.disabled=true;
+  nextBtn.textContent = "Ответить";
+  qStatus.textContent="Выберите ответ";
+  qStatus.style.color="#667085";
+  
   const q=questions[currentQuestionIndex];
   qCounter.textContent=`Вопрос ${currentQuestionIndex+1} / ${questions.length}`;
   qText.textContent=q.question;
-  qHint.textContent=q.type==="multiple"?"Можно выбрать несколько вариантов ответа. После выбора нажмите «Проверить ответ».":"Выберите один вариант ответа.";
+  qHint.textContent=q.type==="multiple"?"Можно выбрать несколько вариантов ответа. После выбора нажмите «Ответить».":"Выберите один вариант ответа.";
   optionsContainer.innerHTML="";
   progressBar.style.width=`${currentQuestionIndex/questions.length*100}%`;
+  
   q.options.forEach((option,index)=>{
     const label=document.createElement("label");label.className="option";
-    const input=document.createElement("input");input.type=q.type==="single"?"radio":"checkbox";input.name="question";input.value=index;
+    const input=document.createElement("input");
+    input.type=q.type==="single"?"radio":"checkbox";
+    input.name="question";
+    input.value=index;
+    
     input.addEventListener("change",()=>{
       label.classList.toggle("selected",input.checked);
-      if(q.type==="single")handleAnswer();
-      else nextBtn.disabled=!Array.from(optionsContainer.querySelectorAll("input")).some(i=>i.checked);
+      // Активируем кнопку "Ответить", если что-то выбрано
+      if(q.type==="single") {
+        nextBtn.disabled = false;
+      } else {
+        nextBtn.disabled=!Array.from(optionsContainer.querySelectorAll("input")).some(i=>i.checked);
+      }
     });
+    
     const span=document.createElement("span");span.textContent=option;
     label.append(input,span);optionsContainer.appendChild(label);
   });
-  nextBtn.textContent=q.type==="multiple"?"Проверить ответ":"Следующий вопрос";
-  nextBtn.onclick=q.type==="multiple"?handleAnswer:goToNextQuestion;
+  
+  nextBtn.onclick = handleAnswer;
 }
+
 function handleAnswer(){
   if(answered)return;
   const q=questions[currentQuestionIndex],inputs=[...optionsContainer.querySelectorAll("input")];
   const selected=inputs.map((input,index)=>input.checked?index:-1).filter(index=>index!==-1);
   if(!selected.length)return;
+  
   answered=true;
   const isCorrect=selected.length===q.correct.length&&selected.every(index=>q.correct.includes(index));
+  
   inputs.forEach((input,index)=>{
     input.disabled=true;
     if(q.correct.includes(index))input.parentElement.classList.add("correct");
     else if(input.checked)input.parentElement.classList.add("incorrect");
     input.parentElement.classList.remove("selected");
   });
+  
   if(isCorrect){score++;qStatus.textContent="Верно!";qStatus.style.color="#198754";}
   else{qStatus.textContent="Неверно";qStatus.style.color="#dc3545";}
   qHint.textContent=isCorrect?"Отлично, правильный ответ!":"Правильный вариант отмечен зелёным.";
+  
   nextBtn.textContent=currentQuestionIndex===questions.length-1?"Посмотреть результат":"Следующий вопрос";
-  nextBtn.disabled=false;nextBtn.onclick=goToNextQuestion;
+  nextBtn.disabled=false;
+  nextBtn.onclick=goToNextQuestion;
 }
+
 function goToNextQuestion(){
   currentQuestionIndex++;
   if(currentQuestionIndex<questions.length)loadQuestion();else showResults();
 }
+
 function showResults(){
   quizView.style.display="none";resultView.style.display="block";
   scoreSpan.textContent=`${score} из ${questions.length}`;
@@ -359,10 +420,19 @@ function showResults(){
   $("result-message").textContent=`Результат: ${percent}%.`;
   progressBar.style.width="100%";
 }
+
 function restart(){
+  // Перемешиваем заново при рестарте
+  questions = JSON.parse(JSON.stringify(rawQuestions));
+  prepareQuestions();
+  
   currentQuestionIndex=0;score=0;resultView.style.display="none";quizView.style.display="block";loadQuestion();
 }
+
 $("restart-btn").addEventListener("click",restart);
+
+// Инициализация при загрузке
+prepareQuestions();
 loadQuestion();
 </script>
 </body>
